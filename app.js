@@ -317,18 +317,43 @@ async function generateImage(desc, textId){
     if (!CFG.geminiKey) throw new Error("Kein Gemini-Schlüssel eingetragen.");
     const parts = [{text: prompt}];
     if (ref) parts.push({inline_data: {mime_type: "image/jpeg", data: ref}});
-    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(CFG.geminiModel)}:generateContent`, {
+    const call = model => fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
       method: "POST", headers: {"Content-Type": "application/json", "x-goog-api-key": CFG.geminiKey},
       body: JSON.stringify({contents: [{role: "user", parts}], generationConfig: {responseModalities: ["TEXT", "IMAGE"]}})
     });
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error("Gemini: " + (j.error?.message || r.status));
+    let r = await call(CFG.geminiModel);
+    let j = await r.json().catch(() => ({}));
+    // Modell umbenannt oder abgeschaltet? Dann selbst ein Bildmodell suchen und einmal neu versuchen.
+    if (r.status === 404 || (r.status === 400 && /not (found|supported)|modalit/i.test(j.error?.message || ""))) {
+      const alt = await findGeminiImageModel();
+      if (alt && alt !== CFG.geminiModel) { CFG.geminiModel = alt; saveCfg(); r = await call(alt); j = await r.json().catch(() => ({})); }
+    }
+    if (!r.ok) throw new Error(geminiError(r.status, j.error?.message || ""));
     for (const p of j.candidates?.[0]?.content?.parts || []) {
       const d = p.inlineData || p.inline_data;
       if (d?.data) return shrink(`data:${d.mimeType || d.mime_type || "image/png"};base64,${d.data}`);
     }
-    throw new Error("Gemini hat kein Bild geliefert" + (j.candidates?.[0]?.finishReason ? " (" + j.candidates[0].finishReason + ")" : "") + ".");
+    const why = j.candidates?.[0]?.finishReason || j.promptFeedback?.blockReason;
+    throw new Error("Gemini hat kein Bild geliefert" + (why ? " (" + why + ")" : "") + ". Bitte noch einmal versuchen.");
   }
+}
+
+
+async function findGeminiImageModel(){
+  try {
+    const r = await fetch("https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000", {headers: {"x-goog-api-key": CFG.geminiKey}});
+    const j = await r.json();
+    const ms = (j.models || []).filter(m => /image/i.test(m.name) && !/imagen/i.test(m.name) && (m.supportedGenerationMethods || []).includes("generateContent")).map(m => m.name.replace(/^models\//, ""));
+    return ms.find(m => /flash/i.test(m) && !/preview|exp/i.test(m)) || ms.find(m => /flash/i.test(m)) || ms[0] || null;
+  } catch { return null; }
+}
+function geminiError(status, m){
+  if (/API key not valid|API_KEY_INVALID/i.test(m)) return "Gemini: Der Schlüssel ist ungültig. Bitte neu aus AI Studio kopieren (beginnt meist mit AIza).";
+  if (/referer|referrer|blocked/i.test(m) || status === 403) return "Gemini: Zugriff verweigert. Prüfen Sie die Schlüssel-Beschränkung (Websites: https://lesecoach.github.io/*, API: Generative Language API). (" + m + ")";
+  if (status === 429 || /quota|billing|limit: 0|RESOURCE_EXHAUSTED/i.test(m)) return "Gemini: Kein Kontingent für Bilder. In AI Studio beim Schlüssel „Set up billing“ einrichten oder kurz warten. (" + m + ")";
+  if (/location|region|not available in your country/i.test(m)) return "Gemini: Bildmodell in dieser Region nicht verfügbar. (" + m + ")";
+  if (status === 404) return "Gemini: Kein passendes Bildmodell gefunden. Bitte den Modellnamen im Lehrkraftbereich prüfen. (" + m + ")";
+  return "Gemini (" + status + "): " + m;
 }
 
 const pending = new Map(); // key -> Promise
