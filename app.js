@@ -356,6 +356,7 @@ function geminiError(status, m){
   return "Gemini (" + status + "): " + m;
 }
 
+const imageErrors = []; // letzte Bildfehler für den Lehrkraftbereich
 const pending = new Map(); // key -> Promise
 function figureFor(key, desc, label, textId){
   const fig = document.createElement("figure");
@@ -379,7 +380,7 @@ function figureFor(key, desc, label, textId){
     let p = !force && pending.get(key);
     if (!p) { p = generateImage(desc, textId).then(async url => { await imgDB.put(key, url); return url; }); pending.set(key, p); p.finally(() => pending.delete(key)); }
     try { showImg(await p); }
-    catch (e) { showFail(e.message); if (force === false && !failedReported.has(key)) { failedReported.add(key); imageFailed(); } }
+    catch (e) { imageErrors.unshift(new Date().toLocaleTimeString("de-DE") + " – " + e.message); imageErrors.length = Math.min(imageErrors.length, 5); showFail(e.message); if (force === false && !failedReported.has(key)) { failedReported.add(key); imageFailed(); } }
   }
   fig.run = run;
   return fig;
@@ -407,8 +408,11 @@ function parseKiko(raw, final){
     if ((m = t.match(/^\[SCHRITT:\s*(\d)\]$/i))) { step = +m[1]; return; }
     if ((m = t.match(/^\[TEXT:\s*(\w+)\]$/i))) { text = m[1].toLowerCase(); return; }
     if (/^\[FERTIG-KNOPF\]$/i.test(t)) { fertig = true; return; }
-    if ((m = t.match(/^\[BILD\s*(?:=\s*([^:\]]{1,20}))?\s*:\s*([^\]]+)\]$/i))) { imgs.push({label:(m[1]||"").trim(), desc:m[2].trim()}); return; }
-    if (!final && i === lines.length - 1 && /^\[/.test(t)) return; // halbe Steuerzeile beim Schreiben ausblenden
+    // Bildanweisungen überall in der Zeile finden (auch fett, in Anführungszeichen oder mitten im Satz)
+    let rest = ln, found = false;
+    rest = rest.replace(/[*_`„"]*\[\s*BILD\s*(?:=\s*([^:\]]{1,25}))?\s*:\s*([^\]]+)\][*_`“"]*/gi, (_, label, desc) => { imgs.push({label:(label||"").trim(), desc:desc.trim()}); found = true; return ""; });
+    if (found) { if (!rest.replace(/[*_`\s]/g, "")) return; flush(); parts.push({line: rest}); return; }
+    if (!final && i === lines.length - 1 && /\[[^\]]*$/.test(t)) { const cut = ln.slice(0, ln.lastIndexOf("[")); if (cut.trim()) { flush(); parts.push({line: cut}); } return; } // halbe Steuerzeile beim Schreiben ausblenden
     flush();
     parts.push({line: ln.replace(/\[(BILD|SCHRITT|TEXT|FERTIG)[^\]]*\]/gi, "")});
   });
@@ -647,6 +651,7 @@ function openTeacher(){
       <label><input type="radio" name="tr" value="honigbiene" id="tr-h"> „Die Honigbiene“</label>
       <label for="pin">Geheimzahl für diesen Bereich (leer = keine)</label><input id="pin" type="text" inputmode="numeric" autocomplete="off">
     </fieldset>
+    <small id="imgErr"></small>
     <small id="tmsg" aria-live="polite"></small>
     <div class="row"><button type="button" id="copyLog">Verlauf kopieren</button><button type="button" id="reset" class="danger">Neu beginnen</button><button type="button" id="close" class="primary">Speichern und schließen</button></div>
   </div>`;
@@ -656,6 +661,7 @@ function openTeacher(){
   q(`input[name=iS][value=${CFG.imageService}]`).checked = true;
   q("#kG").value = CFG.geminiKey; q("#mG").value = CFG.geminiModel; q("#kO").value = CFG.openaiKey; q("#mO").value = CFG.openaiModel;
   q(`input[name=tr][value=${CFG.transfer}]`).checked = true; q("#pin").value = CFG.pin;
+  q("#imgErr").textContent = imageErrors.length ? "Letzte Bildfehler: " + imageErrors.join(" | ") : "";
   const collect = () => {
     CFG.anthropicKey = q("#kA").value.trim(); CFG.claudeModel = q("#cM").value; CFG.effort = q("#cE").value;
     CFG.imageService = q("input[name=iS]:checked").value;
