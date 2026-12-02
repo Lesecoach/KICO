@@ -8,7 +8,9 @@ KIKO begleitet ein Kind durch den Text „Spuren im Schnee“ (7 Schritte) und a
 
 ## Adresse
 
-https://lesecoach.github.io/kico/ (sobald GitHub Pages aktiviert ist)
+https://lesecoach.github.io/KICO/ (sobald GitHub Pages aktiviert ist; Groß-/Kleinschreibung beachten, `KICO` groß)
+
+QR-Code: `qr-kiko.png`
 
 ## Einrichten
 
